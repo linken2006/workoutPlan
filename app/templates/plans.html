@@ -1,0 +1,403 @@
+{% extends "base.html" %}
+{% block title %}锻炼计划{% endblock %}
+{% block content %}
+    <div class="d-flex justify-content-between align-items-center mb-3">
+        <h5 class="mb-0 fs-4"><i class="bi bi-calendar-week me-1"></i>每周锻炼计划</h5>
+        <button class="btn btn-outline-primary" onclick="initPlans()">初始化7天</button>
+    </div>
+<div id="planCards" class="row g-2"></div>
+
+<!-- Edit Plan Modal -->
+<div class="modal fade" id="planModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-lg modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title" id="planModalTitle">编辑计划</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <div class="mb-3">
+                    <label class="form-label small">计划标题</label>
+                    <input type="text" class="form-control" id="planTitle" placeholder="如：胸肌日">
+                </div>
+                <label class="form-label small">动作列表</label>
+                <div id="exerciseList"></div>
+                <button class="btn btn-outline-success mt-2" onclick="addExerciseRow()">
+                    <i class="bi bi-plus-lg"></i> 添加动作
+                </button>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-primary" onclick="savePlan()">保存</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Swap Modal -->
+<div class="modal fade" id="swapModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title">对换日计划</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted" id="swapInfo">选择要和对换的目标日：</p>
+                <div id="swapTargets" class="d-grid gap-2"></div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+.exercise-card {
+    border-left: 4px solid #0d6efd;
+    transition: background .15s;
+}
+.exercise-card:hover {
+    background: #f8f9ff;
+}
+.exercise-name {
+    cursor: pointer;
+    color: #0d6efd;
+}
+.exercise-name:hover {
+    color: #0a58ca;
+    text-decoration: underline;
+}
+.exercise-name:active {
+    opacity: .6;
+}
+.exercise-icon {
+    font-size: 2rem;
+    width: 52px;
+    text-align: center;
+    color: #6c757d;
+}
+.toast-copy {
+    position: fixed;
+    bottom: 20px;
+    left: 50%;
+    transform: translateX(-50%);
+    z-index: 9999;
+    background: #198754;
+    color: #fff;
+    padding: 8px 20px;
+    border-radius: 20px;
+    font-size: .85rem;
+    opacity: 0;
+    transition: opacity .3s;
+    pointer-events: none;
+}
+.toast-copy.show {
+    opacity: 1;
+}
+</style>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentPlanId = null;
+let plansData = [];
+const DAYS = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+let planModal, swapModal;
+let copyTimer = null;
+
+document.addEventListener('DOMContentLoaded', function () {
+    planModal = new bootstrap.Modal(document.getElementById('planModal'));
+    swapModal = new bootstrap.Modal(document.getElementById('swapModal'));
+    fetchPlans();
+});
+
+function exIcon(name) {
+    const kw = name.toLowerCase();
+    if (kw.includes('俯卧撑') || kw.includes('卧推')) return 'bi-activity';
+    if (kw.includes('哑铃') || kw.includes('臂力')) return 'bi-dumbbell';
+    if (kw.includes('引体') || kw.includes('划船') || kw.includes('飞鸟')) return 'bi-arrow-up-circle';
+    if (kw.includes('深蹲') || kw.includes('箭步') || kw.includes('臀桥') || kw.includes('提踵') || kw.includes('静蹲')) return 'bi-person-down';
+    if (kw.includes('长跑')) return 'bi-signpost-2';
+    if (kw.includes('健腹') || kw.includes('平板') || kw.includes('转体') || kw.includes('小燕') || kw.includes('举腿')) return 'bi-heart-pulse';
+    if (kw.includes('弯举')) return 'bi-hand-index';
+    return 'bi-lightning';
+}
+
+function showCopyToast(text) {
+    let el = document.getElementById('copyToast');
+    if (!el) {
+        el = document.createElement('div');
+        el.id = 'copyToast';
+        el.className = 'toast-copy';
+        document.body.appendChild(el);
+    }
+    el.textContent = '已复制: ' + text;
+    el.classList.add('show');
+    clearTimeout(copyTimer);
+    copyTimer = setTimeout(() => el.classList.remove('show'), 1500);
+}
+
+async function copyName(name) {
+    try {
+        await navigator.clipboard.writeText(name);
+        showCopyToast(name);
+    } catch {
+        const ta = document.createElement('textarea');
+        ta.value = name;
+        ta.style.position = 'fixed';
+        ta.style.left = '-9999px';
+        document.body.appendChild(ta);
+        ta.select();
+        document.execCommand('copy');
+        document.body.removeChild(ta);
+        showCopyToast(name);
+    }
+}
+
+function searchDouyin(name) {
+    window.open('https://www.douyin.com/search/' + encodeURIComponent(name + ' 动作要领'), '_blank');
+}
+
+async function fetchPlans() {
+    const res = await fetch('/api/plans');
+    if (!res.ok) return;
+    plansData = await res.json();
+    renderPlans();
+}
+
+function renderPlans() {
+    const container = document.getElementById('planCards');
+    if (plansData.length === 0) {
+        container.innerHTML = '<div class="col-12"><div class="alert alert-info">暂无计划，点击"初始化7天"创建</div></div>';
+        return;
+    }
+    container.innerHTML = plansData.map(p => {
+        const hasEx = p.exercises.length > 0;
+        return `
+        <div class="col-12">
+            <div class="card mb-2 ${!hasEx ? 'border-warning' : ''}">
+                <div class="card-header bg-white d-flex justify-content-between align-items-center py-2">
+                    <div>
+                        <span class="fw-bold fs-6 me-2">${p.day_name}</span>
+                        <span class="badge bg-secondary">${p.title || '未设置'}</span>
+                        <span class="badge bg-success ms-1">${p.exercises.length} 个动作</span>
+                    </div>
+                    <div class="btn-group">
+                        <button class="btn btn-outline-primary" onclick="editPlan(${p.id})">编辑</button>
+                        <button class="btn btn-outline-secondary" onclick="showSwap(${p.day_of_week})">对换</button>
+                    </div>
+                </div>
+                ${hasEx ? `
+                <div class="card-body p-2">
+                    ${p.exercises.map(e => `
+                    <div class="exercise-card d-flex align-items-start p-2 mb-1 rounded">
+                        <div class="exercise-icon flex-shrink-0 me-2">
+                            <i class="bi ${exIcon(e.name)}"></i>
+                        </div>
+                        <div class="flex-grow-1 min-w-0">
+                    <div class="d-flex align-items-center flex-wrap">
+                        <strong class="exercise-name me-2" onclick="copyName('${e.name.replace(/'/g, "\\'")}')" title="点击复制动作名称">
+                            ${e.name}
+                            <i class="bi bi-clipboard small ms-1 text-muted"></i>
+                        </strong>
+                        <button class="btn btn-sm btn-outline-danger mt-1 mt-sm-0" onclick="searchDouyin('${e.name.replace(/'/g, "\\'")}')" title="抖音搜索动作要领">
+                            <i class="bi bi-camera-video me-1"></i>抖音
+                        </button>
+                    </div>
+                            <div class="mt-1">
+                                <span class="fw-bold">${e.target_sets}组</span>
+                                <span class="mx-2">·</span>
+                                <span>${e.target_reps || '-'}</span>
+                                <span class="mx-2">·</span>
+                                <span>休息 ${e.rest_time || '-'}</span>
+                                ${e.target_weight ? `<span class="mx-2">·</span><span>${e.target_weight}</span>` : ''}
+                            </div>
+                            ${e.notes ? `<div class="mt-1 text-warning-emphasis"><i class="bi bi-info-circle me-1"></i>${e.notes}</div>` : ''}
+                        </div>
+                    </div>
+                    `).join('')}
+                </div>` : `
+                <div class="card-body p-3 text-center text-muted small">
+                    暂无动作，点击编辑添加
+                </div>`}
+            </div>
+        </div>
+    `}).join('');
+}
+
+async function initPlans() {
+    const res = await fetch('/api/plans', { method: 'POST' });
+    if (res.ok) fetchPlans();
+}
+
+// ── Edit Plan ──
+
+function editPlan(planId) {
+    currentPlanId = planId;
+    const plan = plansData.find(p => p.id === planId);
+    if (!plan) return;
+    document.getElementById('planModalTitle').textContent = '编辑 - ' + plan.day_name;
+    document.getElementById('planTitle').value = plan.title || '';
+    renderExercises(plan.exercises);
+    planModal.show();
+}
+
+function renderExercises(exercises) {
+    const container = document.getElementById('exerciseList');
+    if (exercises.length === 0) {
+        container.innerHTML = '<div class="text-muted small py-2">暂无动作，点击下方添加</div>';
+        return;
+    }
+    container.innerHTML = exercises.map((e, i) => `
+        <div class="card mb-2 exercise-row" data-id="${e.id || ''}">
+            <div class="card-body p-2">
+                <div class="row g-1 align-items-center">
+                    <div class="col-12 col-sm-3 mb-1">
+                        <input class="form-control ex-name" value="${e.name}" placeholder="动作名称">
+                    </div>
+                    <div class="col-4 col-sm-2 mb-1">
+                        <input class="form-control ex-sets" type="number" value="${e.target_sets}" placeholder="组数">
+                    </div>
+                    <div class="col-4 col-sm-2 mb-1">
+                        <input class="form-control ex-reps" value="${e.target_reps}" placeholder="次数">
+                    </div>
+                    <div class="col-4 col-sm-2 mb-1">
+                        <input class="form-control ex-weight" value="${e.target_weight}" placeholder="重量">
+                    </div>
+                    <div class="col-6 col-sm-2 mb-1">
+                        <input class="form-control ex-rest" value="${e.rest_time}" placeholder="休息">
+                    </div>
+                    <div class="col-6 col-sm-1 text-end">
+                        <button class="btn btn-outline-danger" onclick="removeExercise(this)">
+                            <i class="bi bi-trash"></i>
+                        </button>
+                    </div>
+                </div>
+                <div class="row g-1 mt-1">
+                    <div class="col-12">
+                        <input class="form-control ex-notes" value="${e.notes}" placeholder="备注（可选）">
+                    </div>
+                </div>
+            </div>
+        </div>
+    `).join('');
+}
+
+function addExerciseRow() {
+    const container = document.getElementById('exerciseList');
+    const empty = container.querySelector('.text-muted');
+    if (empty) empty.remove();
+    const div = document.createElement('div');
+    div.className = 'card mb-2 exercise-row';
+    div.innerHTML = `
+        <div class="card-body p-2">
+            <div class="row g-1 align-items-center">
+                <div class="col-12 col-sm-3 mb-1">
+                    <input class="form-control ex-name" placeholder="动作名称">
+                </div>
+                <div class="col-4 col-sm-2 mb-1">
+                    <input class="form-control ex-sets" type="number" placeholder="组数">
+                </div>
+                <div class="col-4 col-sm-2 mb-1">
+                    <input class="form-control ex-reps" placeholder="次数">
+                </div>
+                <div class="col-4 col-sm-2 mb-1">
+                    <input class="form-control ex-weight" placeholder="重量">
+                </div>
+                <div class="col-6 col-sm-2 mb-1">
+                    <input class="form-control ex-rest" placeholder="休息">
+                </div>
+                <div class="col-6 col-sm-1 text-end">
+                    <button class="btn btn-outline-danger" onclick="removeExercise(this)">
+                        <i class="bi bi-trash"></i>
+                    </button>
+                </div>
+            </div>
+            <div class="row g-1 mt-1">
+                <div class="col-12">
+                    <input class="form-control ex-notes" placeholder="备注（可选）">
+                </div>
+            </div>
+        </div>
+    `;
+    container.appendChild(div);
+}
+
+async function removeExercise(btn) {
+    const row = btn.closest('.exercise-row');
+    const exId = row.dataset.id;
+    if (exId) {
+        const res = await fetch('/api/exercises/' + exId, { method: 'DELETE' });
+        if (!res.ok) return;
+    }
+    row.remove();
+}
+
+async function savePlan() {
+    const title = document.getElementById('planTitle').value.trim();
+    await fetch('/api/plans/' + currentPlanId, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({title})
+    });
+
+    const rows = document.querySelectorAll('.exercise-row');
+    for (const row of rows) {
+        const exId = row.dataset.id;
+        const data = {
+            name: row.querySelector('.ex-name').value.trim(),
+            target_sets: parseInt(row.querySelector('.ex-sets').value) || 0,
+            target_reps: row.querySelector('.ex-reps').value,
+            target_weight: row.querySelector('.ex-weight').value,
+            rest_time: row.querySelector('.ex-rest').value,
+            notes: row.querySelector('.ex-notes').value
+        };
+        if (!data.name) continue;
+        if (exId) {
+            await fetch('/api/exercises/' + exId, {
+                method: 'PUT',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(data)
+            });
+        } else {
+            await fetch('/api/plans/' + currentPlanId + '/exercises', {
+                method: 'POST',
+                headers: {'Content-Type': 'application/json'},
+                body: JSON.stringify(data)
+            });
+        }
+    }
+    planModal.hide();
+    fetchPlans();
+}
+
+// ── Swap ──
+
+let swapDay = null;
+
+function showSwap(dayOfWeek) {
+    swapDay = dayOfWeek;
+    document.getElementById('swapInfo').textContent = `将 ${DAYS[dayOfWeek]} 与以下某天对换：`;
+    const targets = document.getElementById('swapTargets');
+    targets.innerHTML = plansData
+        .filter(p => p.day_of_week !== dayOfWeek)
+        .sort((a, b) => a.day_of_week - b.day_of_week)
+        .map(p => `<button class="btn btn-outline-secondary" onclick="doSwap(${dayOfWeek}, ${p.day_of_week})">
+            ${p.day_name} ${p.title ? '- ' + p.title : ''}
+        </button>`).join('');
+    swapModal.show();
+}
+
+async function doSwap(day1, day2) {
+    const res = await fetch('/api/plans/swap', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({day1, day2})
+    });
+    if (res.ok) {
+        swapModal.hide();
+        fetchPlans();
+    }
+}
+</script>
+{% endblock %}

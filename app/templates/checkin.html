@@ -1,0 +1,231 @@
+{% extends "base.html" %}
+{% block title %}打卡墙{% endblock %}
+{% block extra_css %}
+<style>
+    .cal-cell { aspect-ratio: 1; display: flex; align-items: center; justify-content: center; font-size: 1.1rem; border-radius: 6px; cursor: default; min-height: 48px; }
+    .cal-cell.checked { background: #198754; color: #fff; font-weight: bold; }
+    .cal-cell.other-month { color: #dee2e6; }
+    .cal-cell.today { outline: 3px solid #0d6efd; outline-offset: -3px; font-weight: bold; }
+    .year-cell { width: 18px; height: 18px; border-radius: 3px; display: inline-block; margin: 2px; }
+    .year-cell.checked { background: #198754; }
+    .year-cell.empty { background: #e9ecef; }
+    .year-cell.today-cell { outline: 3px solid #0d6efd; outline-offset: -1px; }
+    .stat-card { text-align: center; padding: 1.2rem; }
+    .stat-card .num { font-size: 2.4rem; font-weight: bold; color: #198754; }
+    .stat-card .label { font-size: 1rem; color: #6c757d; }
+</style>
+{% endblock %}
+{% block content %}
+<div class="d-flex justify-content-between align-items-center mb-3">
+    <h5 class="mb-0"><i class="bi bi-check2-square me-1"></i>打卡墙</h5>
+    <div class="btn-group">
+        <button class="btn btn-outline-primary" id="viewMonth" onclick="setView('month')">月</button>
+        <button class="btn btn-outline-primary" id="viewYear" onclick="setView('year')">年</button>
+    </div>
+</div>
+
+<div id="monthView">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <button class="btn btn-outline-secondary" onclick="navigateMonth(-1)"><i class="bi bi-chevron-left"></i></button>
+        <span id="monthLabel" class="fw-bold fs-5"></span>
+        <button class="btn btn-outline-secondary" onclick="navigateMonth(1)"><i class="bi bi-chevron-right"></i></button>
+    </div>
+    <div id="monthStats" class="row g-2 mb-3"></div>
+    <div class="d-grid mb-2" style="grid-template-columns: repeat(7, 1fr);">
+        <div class="text-center small text-muted">一</div>
+        <div class="text-center small text-muted">二</div>
+        <div class="text-center small text-muted">三</div>
+        <div class="text-center small text-muted">四</div>
+        <div class="text-center small text-muted">五</div>
+        <div class="text-center small text-muted">六</div>
+        <div class="text-center small text-muted">日</div>
+    </div>
+    <div id="calendarGrid" class="d-grid gap-1 mb-3" style="grid-template-columns: repeat(7, 1fr);"></div>
+</div>
+
+<div id="yearView" style="display:none;">
+    <div class="d-flex justify-content-between align-items-center mb-2">
+        <button class="btn btn-outline-secondary" onclick="navigateYear(-1)"><i class="bi bi-chevron-left"></i></button>
+        <span id="yearLabel" class="fw-bold fs-5"></span>
+        <button class="btn btn-outline-secondary" onclick="navigateYear(1)"><i class="bi bi-chevron-right"></i></button>
+    </div>
+    <div id="yearStats" class="row g-2 mb-3"></div>
+    <div id="yearGrid"></div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentYear = new Date().getFullYear();
+let currentMonth = new Date().getMonth() + 1;
+let currentView = 'month';
+
+const DAY_NAMES = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+const MONTH_NAMES = ['', '1月', '2月', '3月', '4月', '5月', '6月', '7月', '8月', '9月', '10月', '11月', '12月'];
+
+document.addEventListener('DOMContentLoaded', function () {
+    loadMonth();
+});
+
+function setView(view) {
+    currentView = view;
+    document.getElementById('viewMonth').classList.toggle('active', view === 'month');
+    document.getElementById('viewYear').classList.toggle('active', view === 'year');
+    document.getElementById('monthView').style.display = view === 'month' ? 'block' : 'none';
+    document.getElementById('yearView').style.display = view === 'year' ? 'block' : 'none';
+    if (view === 'month') loadMonth();
+    else loadYear();
+}
+
+// ── Month View ──
+
+async function loadMonth() {
+    document.getElementById('monthLabel').textContent = `${currentYear}年 ${MONTH_NAMES[currentMonth]}`;
+    const res = await fetch(`/api/checkins/${currentYear}/${currentMonth}`);
+    const data = await res.json();
+
+    // Stats
+    const total = data.dates.filter(d => d.checked).length;
+    const today = new Date();
+    document.getElementById('monthStats').innerHTML = `
+        <div class="col-6"><div class="stat-card border rounded"><div class="num">${total}</div><div class="label">本月打卡</div></div></div>
+        <div class="col-6"><div class="stat-card border rounded"><div class="num">${data.days_in_month}</div><div class="label">本月天数</div></div></div>
+    `;
+
+    // Calendar
+    const firstDow = data.first_weekday; // 0=Mon, 6=Sun (Python weekday())
+    const grid = document.getElementById('calendarGrid');
+
+    // Adjust: firstDow from Python is 0=Mon, 6=Sun
+    const leadBlanks = firstDow; // 0 for Mon-start
+
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+
+    let html = '';
+    for (let i = 0; i < leadBlanks; i++) {
+        html += '<div></div>';
+    }
+    for (const d of data.dates) {
+        const isToday = d.date === todayStr;
+        html += `<div class="cal-cell ${d.checked ? 'checked' : 'border'} ${isToday ? 'today' : ''}">${d.day}</div>`;
+    }
+    grid.innerHTML = html;
+}
+
+function navigateMonth(delta) {
+    currentMonth += delta;
+    if (currentMonth > 12) { currentMonth = 1; currentYear++; }
+    if (currentMonth < 1) { currentMonth = 12; currentYear--; }
+    loadMonth();
+}
+
+// ── Year View ──
+
+async function loadYear() {
+    document.getElementById('yearLabel').textContent = `${currentYear}年`;
+    const res = await fetch(`/api/checkins/${currentYear}`);
+    const data = await res.json();
+
+    document.getElementById('yearStats').innerHTML = `
+        <div class="col-4"><div class="stat-card border rounded"><div class="num">${data.total}</div><div class="label">总打卡</div></div></div>
+        <div class="col-4"><div class="stat-card border rounded"><div class="num">${(() => { const y = currentYear; const days = ((y % 4 === 0 && y % 100 !== 0) || y % 400 === 0) ? 366 : 365; return Math.round(data.total / days * 100); })()}%</div><div class="label">完成率</div></div></div>
+        <div class="col-4"><div class="stat-card border rounded"><div class="num">${currentYear}</div><div class="label">年份</div></div></div>
+    `;
+
+    const today = new Date();
+    const todayStr = `${today.getFullYear()}-${String(today.getMonth()+1).padStart(2,'0')}-${String(today.getDate()).padStart(2,'0')}`;
+
+    // GitHub-style contribution grid
+    const grid = document.getElementById('yearGrid');
+
+    // Get all dates starting from Monday of the first week of the year
+    const firstDay = new Date(currentYear, 0, 1);
+    // Get Monday of that week
+    let start = new Date(firstDay);
+    const startDay = start.getDay();
+    const diffToMon = startDay === 0 ? -6 : 1 - startDay;
+    start.setDate(start.getDate() + diffToMon);
+
+    const endDate = new Date(currentYear, 11, 31);
+    // Get next Sunday after endDate
+    let end = new Date(endDate);
+    const endDay = end.getDay();
+    if (endDay !== 0) end.setDate(end.getDate() + (7 - endDay));
+
+    // Build week-by-week grid
+    let weeks = [];
+    let cursor = new Date(start);
+    while (cursor <= end) {
+        let week = [];
+        for (let i = 0; i < 7; i++) {
+            const ds = formatDateSimple(cursor);
+            const inYear = cursor.getFullYear() === currentYear;
+            const cData = !inYear ? null : data.months[cursor.getMonth() + 1]?.find(d => d.date === ds);
+            week.push({
+                date: ds,
+                checked: cData?.checked || false,
+                inYear,
+                isToday: ds === todayStr
+            });
+            cursor.setDate(cursor.getDate() + 1);
+        }
+        weeks.push(week);
+    }
+
+    let html = '<div style="overflow-x:auto"><div style="display:flex; gap:2px;">';
+    const monthLabels = [];
+    let lastMonth = 0;
+    for (let w = 0; w < weeks.length; w++) {
+        const firstDateOfWeek = new Date(weeks[w][0].date);
+        const m = firstDateOfWeek.getMonth();
+        if (m !== lastMonth) {
+            monthLabels.push({week: w, label: MONTH_NAMES[m + 1]});
+            lastMonth = m;
+        }
+    }
+
+    // Month labels
+    html += '<div style="display:flex; flex-direction:column; gap:16px; margin-right:4px;">';
+    let labelIdx = 0;
+    for (let i = 0; i < 7; i++) {
+        html += `<div class="small text-muted" style="height:14px; font-size:10px;">${i % 2 === 0 ? DAY_NAMES[i + 1]?.charAt(0) : ''}</div>`;
+    }
+    html += '</div>';
+
+    for (let w = 0; w < weeks.length; w++) {
+        html += '<div style="display:flex; flex-direction:column; gap:2px;">';
+        if (monthLabels.find(ml => ml.week === w)) {
+            const ml = monthLabels.find(ml => ml.week === w);
+            html += `<div style="font-size:9px; color:#6c757d; height:14px; line-height:14px;">${ml.label}</div>`;
+        } else {
+            html += '<div style="height:14px;"></div>';
+        }
+        for (let d = 0; d < 7; d++) {
+            const day = weeks[w][d];
+            if (!day.inYear) {
+                html += '<div class="year-cell" style="background:transparent;"></div>';
+            } else {
+                const cls = day.checked ? 'checked' : 'empty';
+                const todayCls = day.isToday ? 'today-cell' : '';
+                html += `<div class="year-cell ${cls} ${todayCls}" title="${day.date}"></div>`;
+            }
+        }
+        html += '</div>';
+    }
+    html += '</div></div>';
+    grid.innerHTML = html;
+}
+
+function formatDateSimple(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function navigateYear(delta) {
+    currentYear += delta;
+    loadYear();
+}
+</script>
+{% endblock %}

@@ -1,0 +1,9 @@
+sql.txt
+deploy.sh
+check_data.py
+check_data2.py
+__pycache__/
+*.pyc
+*.pyo
+.idea/
+*.swp

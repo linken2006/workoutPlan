@@ -1,0 +1,331 @@
+{% extends "base.html" %}
+{% block title %}本周训练{% endblock %}
+{% block content %}
+<h4 class="mb-3"><i class="bi bi-play-circle me-1"></i>本周训练</h4>
+<div id="weekHeader" class="d-flex justify-content-between align-items-center mb-3">
+    <button class="btn btn-outline-secondary" onclick="navigateWeek(-1)"><i class="bi bi-chevron-left"></i></button>
+    <span id="weekLabel" class="fw-bold"></span>
+    <button class="btn btn-outline-secondary" onclick="navigateWeek(1)"><i class="bi bi-chevron-right"></i></button>
+</div>
+<div id="weekCards" class="row g-2"></div>
+
+<!-- Workout Modal -->
+<div class="modal fade" id="workoutModal" tabindex="-1" data-bs-backdrop="static">
+    <div class="modal-dialog modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title" id="workoutModalTitle">训练</h6>
+                <button type="button" class="btn-close" onclick="closeWorkout()"></button>
+            </div>
+            <div class="modal-body" id="workoutBody">
+                <p class="small text-muted" id="workoutPlanTitle"></p>
+                <div id="workoutExercises"></div>
+            </div>
+            <div class="modal-footer">
+                <button class="btn btn-danger" onclick="skipWorkout()">跳过</button>
+                <button class="btn btn-success" onclick="completeWorkout()">完成训练</button>
+            </div>
+        </div>
+    </div>
+</div>
+
+<!-- Swap Week Modal -->
+<div class="modal fade" id="weekSwapModal" tabindex="-1">
+    <div class="modal-dialog modal-sm modal-fullscreen-sm-down">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title">对换训练日</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body">
+                <p class="small text-muted" id="weekSwapInfo">选择目标日：</p>
+                <div id="weekSwapTargets" class="d-grid gap-2"></div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_js %}
+<script>
+let currentDate = new Date();
+let weekData = [];
+let currentRecord = null;
+let workoutModal, weekSwapModal;
+const DAYS = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
+
+document.addEventListener('DOMContentLoaded', function () {
+    workoutModal = new bootstrap.Modal(document.getElementById('workoutModal'));
+    weekSwapModal = new bootstrap.Modal(document.getElementById('weekSwapModal'));
+    loadWeek();
+});
+
+function formatDate(d) {
+    const y = d.getFullYear();
+    const m = String(d.getMonth() + 1).padStart(2, '0');
+    const day = String(d.getDate()).padStart(2, '0');
+    return `${y}-${m}-${day}`;
+}
+
+function getMonday(d) {
+    const date = new Date(d);
+    const day = date.getDay();
+    const diff = date.getDate() - day + (day === 0 ? -6 : 1);
+    date.setDate(diff);
+    date.setHours(0, 0, 0, 0);
+    return date;
+}
+
+async function loadWeek() {
+    const monday = getMonday(currentDate);
+    const ds = formatDate(monday);
+    document.getElementById('weekLabel').textContent =
+        `${monday.getMonth()+1}月${monday.getDate()}日 - ${new Date(monday.getTime() + 6*86400000).getMonth()+1}月${new Date(monday.getTime() + 6*86400000).getDate()}日`;
+
+    const res = await fetch(`/api/records/week?date=${ds}`);
+    weekData = await res.json();
+    renderWeek();
+}
+
+function renderWeek() {
+    const container = document.getElementById('weekCards');
+    const today = formatDate(new Date());
+
+    container.innerHTML = weekData.map(d => {
+        const isToday = d.date === today;
+        const statusMap = {
+            'none': '未开始',
+            'started': '进行中',
+            'completed': '已完成',
+            'skipped': '已跳过'
+        };
+        const statusClass = {
+            'none': 'secondary',
+            'started': 'warning',
+            'completed': 'success',
+            'skipped': 'danger'
+        };
+        return `
+        <div class="col-12">
+            <div class="card ${isToday ? 'border-primary border-2' : ''} ${d.status === 'completed' ? 'bg-light' : ''}">
+                <div class="card-body py-3 px-3">
+                    <div class="d-flex align-items-center justify-content-between">
+                        <div class="d-flex align-items-center">
+                            <div class="me-3 text-center" style="min-width:60px">
+                                <div class="fw-bold fs-6">${d.day_name}</div>
+                                <div class="text-muted">${new Date(d.date).getDate()}日</div>
+                            </div>
+                            <div class="flex-grow-1">
+                                <div class="fw-bold">${d.plan_title || '未设置'}</div>
+                                <span class="badge fs-6 bg-${statusClass[d.status]}">${statusMap[d.status]}</span>
+                            </div>
+                        </div>
+                        <div class="btn-group">
+                            ${isToday || d.status === 'started' ? `
+                                <button class="btn btn-primary" onclick="startWorkout('${d.date}')">
+                                    ${d.status === 'completed' || d.status === 'skipped' ? '查看' : '开始'}
+                                </button>
+                            ` : d.status === 'completed' || d.status === 'skipped' ? `
+                                <button class="btn btn-outline-secondary" onclick="viewWorkout('${d.date}')">查看</button>
+                            ` : ''}
+                            ${d.status === 'none' || d.status === 'started' ? `
+                                <button class="btn btn-outline-info" onclick="showWeekSwap('${d.date}')" title="对换">
+                                    <i class="bi bi-arrow-left-right"></i>
+                                </button>
+                            ` : ''}
+                        </div>
+                    </div>
+                </div>
+            </div>
+        </div>`;
+    }).join('');
+}
+
+function navigateWeek(dir) {
+    currentDate.setDate(currentDate.getDate() + dir * 7);
+    loadWeek();
+}
+
+// ── Workout ──
+
+async function startWorkout(dateStr) {
+    const res = await fetch('/api/records/' + dateStr);
+    currentRecord = await res.json();
+    openWorkoutModal();
+}
+
+async function viewWorkout(dateStr) {
+    const res = await fetch('/api/records/' + dateStr);
+    currentRecord = await res.json();
+    openWorkoutModal(true);
+}
+
+let viewOnly = false;
+
+function openWorkoutModal(readonly) {
+    viewOnly = readonly || false;
+    const r = currentRecord;
+    if (!r) return;
+    document.getElementById('workoutModalTitle').textContent =
+        `${r.day_name} ${r.record_date} - ${r.plan_title || ''}`;
+    document.getElementById('workoutPlanTitle').textContent =
+        r.status === 'completed' ? '✅ 已完成' :
+        r.status === 'skipped' ? '⏭ 已跳过' : '训练中...';
+
+    const container = document.getElementById('workoutExercises');
+    if (!r.exercises || r.exercises.length === 0) {
+        container.innerHTML = '<div class="text-muted">暂无动作</div>';
+    } else {
+        container.innerHTML = r.exercises.map(e => `
+            <div class="card mb-2 ${e.completed ? 'border-success' : ''}">
+                <div class="card-body py-3 px-3">
+                    <div class="d-flex align-items-start">
+                        <div class="form-check me-3">
+                            <input class="form-check-input ex-completed" type="checkbox" style="width:1.4rem;height:1.4rem"
+                                ${e.completed ? 'checked' : ''}
+                                data-id="${e.id}"
+                                ${viewOnly ? 'disabled' : ''}>
+                        </div>
+                        <div class="flex-grow-1">
+                            <div class="d-flex align-items-center flex-wrap">
+                                <div class="fw-bold me-2">${e.exercise_name}</div>
+                                <button class="btn btn-sm btn-outline-danger mt-1 mt-sm-0" onclick="searchDouyin('${e.exercise_name.replace(/'/g, "\\'")}')" title="抖音搜索动作要领">
+                                    <i class="bi bi-camera-video me-1"></i>抖音
+                                </button>
+                            </div>
+                            <div class="row g-2 mt-2">
+                                <div class="col-4">
+                                    <label class="text-muted">组数</label>
+                                    <input class="form-control ex-sets" type="number"
+                                        value="${e.actual_sets}" data-id="${e.id}"
+                                        ${viewOnly ? 'disabled' : ''}>
+                                </div>
+                                <div class="col-4">
+                                    <label class="text-muted">次数</label>
+                                    <input class="form-control ex-reps"
+                                        value="${e.actual_reps}" data-id="${e.id}"
+                                        ${viewOnly ? 'disabled' : ''}>
+                                </div>
+                                <div class="col-4">
+                                    <label class="text-muted">重量</label>
+                                    <input class="form-control ex-weight"
+                                        value="${e.actual_weight}" data-id="${e.id}"
+                                        ${viewOnly ? 'disabled' : ''}>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>
+        `).join('');
+    }
+
+    // Show/hide footer buttons
+    const footer = document.querySelector('#workoutModal .modal-footer');
+    footer.style.display = viewOnly ? 'none' : 'flex';
+
+    workoutModal.show();
+}
+
+async function closeWorkout() {
+    // Save current state
+    await saveExercises();
+    workoutModal.hide();
+    loadWeek();
+}
+
+async function saveExercises() {
+    if (!currentRecord || viewOnly) return;
+    const checkboxes = document.querySelectorAll('.ex-completed');
+    const results = [];
+    for (const cb of checkboxes) {
+        const id = cb.dataset.id;
+        const row = cb.closest('.card-body');
+        const sets = row.querySelector('.ex-sets')?.value || 0;
+        const reps = row.querySelector('.ex-reps')?.value || '';
+        const weight = row.querySelector('.ex-weight')?.value || '';
+        const res = await fetch(`/api/records/${currentRecord.id}/exercises/${id}`, {
+            method: 'PUT',
+            headers: {'Content-Type': 'application/json'},
+            body: JSON.stringify({
+                completed: cb.checked ? 1 : 0,
+                actual_sets: parseInt(sets) || 0,
+                actual_reps: reps,
+                actual_weight: weight
+            })
+        });
+        results.push(res.ok);
+    }
+    if (results.some(ok => !ok)) {
+        alert('部分动作保存失败，请重试');
+    }
+}
+
+async function completeWorkout() {
+    await saveExercises();
+    await fetch('/api/records/' + currentRecord.id, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status: 'completed'})
+    });
+    workoutModal.hide();
+    loadWeek();
+}
+
+async function skipWorkout() {
+    await saveExercises();
+    await fetch('/api/records/' + currentRecord.id, {
+        method: 'PUT',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({status: 'skipped'})
+    });
+    workoutModal.hide();
+    loadWeek();
+}
+
+// ── Week Swap ──
+
+let swapSourceDate = null;
+
+function showWeekSwap(dateStr) {
+    swapSourceDate = dateStr;
+    const dow = new Date(dateStr).getDay();
+    const dName = DAYS[dow === 0 ? 7 : dow];
+    const today = formatDate(new Date());
+
+    document.getElementById('weekSwapInfo').textContent =
+        `将 ${dateStr} (${dName}) 与本周未来某天对换：`;
+
+    const targets = document.getElementById('weekSwapTargets');
+    targets.innerHTML = weekData
+        .filter(d => d.date !== dateStr && new Date(d.date) >= new Date(today))
+        .map(d => {
+            const dd = new Date(d.date);
+            return `<button class="btn btn-outline-secondary" onclick="doWeekSwap('${dateStr}', '${d.date}')">
+                ${d.day_name} (${dd.getMonth()+1}月${dd.getDate()}日) - ${d.plan_title || '未设置'}
+            </button>`;
+        }).join('');
+
+    if (targets.innerHTML === '') {
+        targets.innerHTML = '<div class="text-muted">本周没有可对换的未来日期</div>';
+    }
+    weekSwapModal.show();
+}
+
+async function doWeekSwap(date1, date2) {
+    const res = await fetch('/api/records/swap', {
+        method: 'POST',
+        headers: {'Content-Type': 'application/json'},
+        body: JSON.stringify({date1, date2})
+    });
+    if (res.ok) {
+        weekSwapModal.hide();
+        loadWeek();
+    }
+}
+
+function searchDouyin(name) {
+    window.open('https://www.douyin.com/search/' + encodeURIComponent(name + ' 动作要领'), '_blank');
+}
+</script>
+{% endblock %}

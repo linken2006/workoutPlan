@@ -1,0 +1,13 @@
+__pycache__
+*.pyc
+.git
+.gitignore
+sql.txt
+deploy.sh
+check_data.py
+check_data2.py
+README.md
+*.pyc
+.git
+*.md
+.env
