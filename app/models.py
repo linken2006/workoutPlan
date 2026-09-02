@@ -27,6 +27,7 @@ class PlanExercise(db.Model):
     rest_time = db.Column(db.String(20), default='')
     notes = db.Column(db.Text, default='')
     sort_order = db.Column(db.Integer, default=0)
+    exercise_id = db.Column(db.String(4), nullable=True)
 
 
 class Record(db.Model):
@@ -58,3 +59,8 @@ class RecordExercise(db.Model):
     actual_weight = db.Column(db.String(50), default='')
     completed = db.Column(db.Integer, default=0)
     sort_order = db.Column(db.Integer, default=0)
+    distance_km = db.Column(db.Numeric(5, 2), nullable=True)
+    duration_minutes = db.Column(db.Integer, nullable=True)
+    heart_rate = db.Column(db.Integer, nullable=True)
+    pace = db.Column(db.Numeric(4, 1), nullable=True)
+    score = db.Column(db.Integer, nullable=True)
