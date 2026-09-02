@@ -48,6 +48,22 @@
         </div>
     </div>
 </div>
+
+<!-- Exercise Detail Modal -->
+<div class="modal fade" id="exerciseDetailModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title" id="exerciseDetailTitle">动作详情</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body text-center">
+                <img id="exerciseDetailGif" src="" alt="动作演示" class="img-fluid mb-3" style="max-width: 200px;">
+                <div id="exerciseDetailInstructions" class="text-start small"></div>
+            </div>
+        </div>
+    </div>
+</div>
 {% endblock %}
 
 {% block extra_css %}
@@ -102,12 +118,13 @@
 let currentPlanId = null;
 let plansData = [];
 const DAYS = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
-let planModal, swapModal;
+let planModal, swapModal, exerciseDetailModal;
 let copyTimer = null;
 
 document.addEventListener('DOMContentLoaded', function () {
     planModal = new bootstrap.Modal(document.getElementById('planModal'));
     swapModal = new bootstrap.Modal(document.getElementById('swapModal'));
+    exerciseDetailModal = new bootstrap.Modal(document.getElementById('exerciseDetailModal'));
     fetchPlans();
 });
 
@@ -158,6 +175,35 @@ function searchDouyin(name) {
     window.open('https://www.douyin.com/search/' + encodeURIComponent(name + ' 动作要领'), '_blank');
 }
 
+function showExerciseDetail(exercise) {
+    document.getElementById('exerciseDetailTitle').textContent = exercise.name;
+    const gifImg = document.getElementById('exerciseDetailGif');
+    const instrDiv = document.getElementById('exerciseDetailInstructions');
+    
+    if (exercise.gif_url) {
+        gifImg.src = exercise.gif_url;
+        gifImg.style.display = 'block';
+    } else {
+        gifImg.style.display = 'none';
+    }
+    
+    if (exercise.instructions_zh) {
+        const steps = exercise.instructions_zh.split('\n').filter(s => s.trim());
+        if (steps.length > 0) {
+            instrDiv.innerHTML = '<strong>动作要领：</strong><ol class="mb-0">' + 
+                steps.map(s => '<li>' + s.trim() + '</li>').join('') + '</ol>';
+        } else {
+            instrDiv.innerHTML = '<strong>动作要领：</strong><p class="mb-0">' + exercise.instructions_zh + '</p>';
+        }
+        instrDiv.style.display = 'block';
+    } else {
+        instrDiv.innerHTML = '<p class="text-muted mb-0">暂无动作介绍</p>';
+        instrDiv.style.display = 'block';
+    }
+    
+    exerciseDetailModal.show();
+}
+
 async function fetchPlans() {
     const res = await fetch('/api/plans');
     if (!res.ok) return;
@@ -200,9 +246,11 @@ function renderPlans() {
                             ${e.name}
                             <i class="bi bi-clipboard small ms-1 text-muted"></i>
                         </strong>
-                        <button class="btn btn-sm btn-outline-danger mt-1 mt-sm-0" onclick="searchDouyin('${e.name.replace(/'/g, "\\'")}')" title="抖音搜索动作要领">
-                            <i class="bi bi-camera-video me-1"></i>抖音
+                        ${e.gif_url || e.instructions_zh ? `
+                        <button class="btn btn-sm btn-outline-info mt-1 mt-sm-0" onclick='showExerciseDetail(${JSON.stringify(e).replace(/'/g, "&#39;")})' title="查看动作演示">
+                            <i class="bi bi-play-circle me-1"></i>查看
                         </button>
+                        ` : ''}
                     </div>
                             <div class="mt-1">
                                 <span class="fw-bold">${e.target_sets}组</span>

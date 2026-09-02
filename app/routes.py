@@ -5,6 +5,7 @@ from datetime import datetime, date, timedelta
 from sqlalchemy import extract
 import calendar
 import functools
+import json
 
 bp = Blueprint('main', __name__)
 
@@ -100,22 +101,46 @@ def checkin_page():
 @bp.route('/api/plans', methods=['GET'])
 def list_plans():
     plans = Plan.query.order_by(Plan.day_of_week).all()
-    return jsonify([{
-        'id': p.id,
-        'day_of_week': p.day_of_week,
-        'day_name': DAY_NAMES[p.day_of_week],
-        'title': p.title,
-        'exercises': [{
-            'id': e.id,
-            'name': e.name,
-            'target_sets': e.target_sets,
-            'target_reps': e.target_reps,
-            'target_weight': e.target_weight,
-            'rest_time': e.rest_time,
-            'notes': e.notes,
-            'sort_order': e.sort_order
-        } for e in p.exercises]
-    } for p in plans])
+    result = []
+    for p in plans:
+        exercises_data = []
+        for e in p.exercises:
+            ex_info = {
+                'id': e.id,
+                'name': e.name,
+                'target_sets': e.target_sets,
+                'target_reps': e.target_reps,
+                'target_weight': e.target_weight,
+                'rest_time': e.rest_time,
+                'notes': e.notes,
+                'sort_order': e.sort_order,
+                'image': None,
+                'gif_url': None,
+                'instructions_zh': None,
+            }
+            if e.exercise_id:
+                row = db.session.execute(
+                    db.text("SELECT image, gif_url, instructions FROM exercises WHERE id = :eid"),
+                    {'eid': e.exercise_id}
+                ).fetchone()
+                if row:
+                    ex_info['image'] = row[0]
+                    ex_info['gif_url'] = row[1]
+                    if row[2]:
+                        try:
+                            instr = json.loads(row[2]) if isinstance(row[2], str) else row[2]
+                            ex_info['instructions_zh'] = instr.get('zh', '')
+                        except:
+                            pass
+            exercises_data.append(ex_info)
+        result.append({
+            'id': p.id,
+            'day_of_week': p.day_of_week,
+            'day_name': DAY_NAMES[p.day_of_week],
+            'title': p.title,
+            'exercises': exercises_data
+        })
+    return jsonify(result)
 
 
 @bp.route('/api/plans', methods=['POST'])
@@ -213,6 +238,11 @@ def get_record(date_str):
         return jsonify({'error': 'no plan for this day'}), 404
 
     record = Record.query.filter_by(record_date=d).first()
+    if record and record.status == 'started':
+        RecordExercise.query.filter_by(record_id=record.id).delete()
+        db.session.delete(record)
+        db.session.commit()
+        record = None
     if not record:
         record = Record(plan_id=plan.id, record_date=d, day_of_week=dow, status='started')
         db.session.add(record)
@@ -229,6 +259,42 @@ def get_record(date_str):
             db.session.add(re)
         db.session.commit()
 
+    exercises_data = []
+    for e in record.exercises:
+        ex_info = {
+            'id': e.id,
+            'exercise_name': e.exercise_name,
+            'actual_sets': e.actual_sets,
+            'actual_reps': e.actual_reps,
+            'actual_weight': e.actual_weight,
+            'completed': e.completed,
+            'sort_order': e.sort_order,
+            'distance_km': float(e.distance_km) if e.distance_km else None,
+            'duration_minutes': e.duration_minutes,
+            'heart_rate': e.heart_rate,
+            'pace': float(e.pace) if e.pace else None,
+            'score': e.score,
+            'image': None,
+            'gif_url': None,
+            'instructions_zh': None,
+        }
+        pe = PlanExercise.query.filter_by(plan_id=record.plan_id, name=e.exercise_name).first()
+        if pe and pe.exercise_id:
+            row = db.session.execute(
+                db.text("SELECT image, gif_url, instructions FROM exercises WHERE id = :eid"),
+                {'eid': pe.exercise_id}
+            ).fetchone()
+            if row:
+                ex_info['image'] = row[0]
+                ex_info['gif_url'] = row[1]
+                if row[2]:
+                    try:
+                        instr = json.loads(row[2]) if isinstance(row[2], str) else row[2]
+                        ex_info['instructions_zh'] = instr.get('zh', '')
+                    except:
+                        pass
+        exercises_data.append(ex_info)
+
     return jsonify({
         'id': record.id,
         'plan_id': record.plan_id,
@@ -238,15 +304,7 @@ def get_record(date_str):
         'status': record.status,
         'notes': record.notes,
         'plan_title': plan.title,
-        'exercises': [{
-            'id': e.id,
-            'exercise_name': e.exercise_name,
-            'actual_sets': e.actual_sets,
-            'actual_reps': e.actual_reps,
-            'actual_weight': e.actual_weight,
-            'completed': e.completed,
-            'sort_order': e.sort_order
-        } for e in record.exercises]
+        'exercises': exercises_data
     })
 
 
@@ -295,6 +353,24 @@ def update_record_exercise(record_id, re_id):
     for field in ('actual_sets', 'actual_reps', 'actual_weight', 'completed'):
         if field in data:
             setattr(re, field, data[field])
+    for field in ('distance_km', 'duration_minutes', 'heart_rate'):
+        if field in data:
+            setattr(re, field, data[field])
+    # 计算配速和评分
+    if re.distance_km and re.duration_minutes and float(re.distance_km) > 0:
+        re.pace = round(re.duration_minutes / float(re.distance_km), 1)
+    else:
+        re.pace = None
+    if re.pace and re.heart_rate:
+        p = float(re.pace)
+        hr = re.heart_rate
+        ps = 95 if p < 4 else 90 if p < 5 else 85 if p < 5.5 else 80 if p < 6 else 75 if p < 6.5 else \
+             70 if p < 7 else 65 if p < 7.5 else 60 if p < 8 else 55 if p < 9 else 50 if p < 10 else 40
+        hs = 50 if hr < 100 else 60 if hr < 120 else 75 if hr < 140 else 90 if hr < 160 else \
+             85 if hr < 180 else 70 if hr < 200 else 50
+        re.score = round((ps + hs) / 2)
+    else:
+        re.score = None
     db.session.commit()
     return jsonify({'ok': True})
 
@@ -374,4 +450,58 @@ def yearly_checkins(year):
             })
         result[m] = month_dates
     return jsonify({'year': year, 'months': result, 'total': len(dates)})
+
+
+def _build_day_data(wd):
+    dow = wd.isoweekday()
+    record = Record.query.filter_by(record_date=wd).first()
+    runs, strength = [], []
+    if record:
+        for re in record.exercises:
+            if '长跑' in re.exercise_name:
+                runs.append({
+                    'exercise_name': re.exercise_name,
+                    'distance_km': float(re.distance_km) if re.distance_km else None,
+                    'duration_minutes': re.duration_minutes,
+                    'heart_rate': re.heart_rate,
+                    'pace': float(re.pace) if re.pace else None,
+                    'score': re.score
+                })
+            else:
+                strength.append({
+                    'exercise_name': re.exercise_name,
+                    'sets': re.actual_sets,
+                    'reps': re.actual_reps,
+                    'weight': re.actual_weight if re.actual_weight else None,
+                    'score': re.score
+                })
+    return {
+        'date': wd.strftime('%Y-%m-%d'),
+        'day_of_week': dow,
+        'day_name': DAY_NAMES[dow],
+        'is_today': wd == date.today(),
+        'status': record.status if record else 'none',
+        'runs': runs,
+        'strength': strength
+    }
+
+@bp.route('/api/checkins/recent7', methods=['GET'])
+def recent7_checkins():
+    today = date.today()
+    has_today = Record.query.filter_by(record_date=today).first() is not None
+    end = today if has_today else today - timedelta(days=1)
+    start = end - timedelta(days=6)
+    days = [_build_day_data(start + timedelta(days=i)) for i in range(7)]
+    return jsonify({'start': start.strftime('%Y-%m-%d'), 'end': end.strftime('%Y-%m-%d'), 'days': days})
+
+@bp.route('/api/checkins/week', methods=['GET'])
+def weekly_checkins():
+    date_str = request.args.get('date')
+    if date_str:
+        d = datetime.strptime(date_str, '%Y-%m-%d').date()
+    else:
+        d = date.today()
+    week_start = d - timedelta(days=d.weekday())
+    days = [_build_day_data(week_start + timedelta(days=i)) for i in range(7)]
+    return jsonify({'week_start': week_start.strftime('%Y-%m-%d'), 'days': days})
 

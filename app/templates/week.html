@@ -44,6 +44,46 @@
         </div>
     </div>
 </div>
+
+<!-- Exercise Detail Modal -->
+<div class="modal fade" id="exerciseDetailModal" tabindex="-1">
+    <div class="modal-dialog modal-dialog-centered">
+        <div class="modal-content">
+            <div class="modal-header">
+                <h6 class="modal-title" id="exerciseDetailTitle">动作详情</h6>
+                <button type="button" class="btn-close" data-bs-dismiss="modal"></button>
+            </div>
+            <div class="modal-body text-center">
+                <img id="exerciseDetailGif" src="" alt="动作演示" class="img-fluid mb-3" style="max-width: 200px;">
+                <div id="exerciseDetailInstructions" class="text-start small"></div>
+            </div>
+        </div>
+    </div>
+</div>
+{% endblock %}
+
+{% block extra_css %}
+<style>
+.cardio-card {
+    border-left: 6px solid #dc3545;
+    background: linear-gradient(135deg, #fff5f5 0%, #fff 100%);
+}
+.cardio-card .cardio-stat {
+    font-size: 1.4rem;
+    font-weight: bold;
+    color: #dc3545;
+}
+.cardio-score {
+    display: inline-block;
+    font-size: 2rem;
+    font-weight: bold;
+    padding: .3rem .8rem;
+    border-radius: 12px;
+}
+.cardio-score.good { background: #198754; color: #fff; }
+.cardio-score.avg { background: #ffc107; color: #000; }
+.cardio-score.bad { background: #dc3545; color: #fff; }
+</style>
 {% endblock %}
 
 {% block extra_js %}
@@ -51,12 +91,13 @@
 let currentDate = new Date();
 let weekData = [];
 let currentRecord = null;
-let workoutModal, weekSwapModal;
+let workoutModal, weekSwapModal, exerciseDetailModal;
 const DAYS = ['', '周一', '周二', '周三', '周四', '周五', '周六', '周日'];
 
 document.addEventListener('DOMContentLoaded', function () {
     workoutModal = new bootstrap.Modal(document.getElementById('workoutModal'));
     weekSwapModal = new bootstrap.Modal(document.getElementById('weekSwapModal'));
+    exerciseDetailModal = new bootstrap.Modal(document.getElementById('exerciseDetailModal'));
     loadWeek();
 });
 
@@ -162,6 +203,52 @@ async function viewWorkout(dateStr) {
 
 let viewOnly = false;
 
+function isRunning(name) {
+    return name.includes('长跑') || name.includes('慢跑');
+}
+
+function formatPace(pace) {
+    if (!pace) return '--';
+    const min = Math.floor(pace);
+    const sec = Math.round((pace - min) * 60);
+    return `${min}:${String(sec).padStart(2, '0')} /km`;
+}
+
+function scoreClass(s) {
+    if (!s) return '';
+    return s >= 75 ? 'good' : s >= 60 ? 'avg' : 'bad';
+}
+
+function calcCardioPreview(e) {
+    const row = document.querySelector(`[data-re-id="${e.id}"]`);
+    if (!row) return;
+    const d = parseFloat(row.querySelector('.c-dist')?.value) || 0;
+    const dur = parseInt(row.querySelector('.c-dur')?.value) || 0;
+    const hr = parseInt(row.querySelector('.c-hr')?.value) || 0;
+    const paceEl = row.querySelector('.c-pace-val');
+    const scoreEl = row.querySelector('.c-score-val');
+    let pace = null;
+    if (d > 0 && dur > 0) {
+        pace = dur / d;
+        paceEl.textContent = formatPace(pace);
+    } else {
+        paceEl.textContent = '--';
+    }
+    if (pace && hr > 0) {
+        const ps = pace < 4 ? 95 : pace < 5 ? 90 : pace < 5.5 ? 85 : pace < 6 ? 80 :
+                   pace < 6.5 ? 75 : pace < 7 ? 70 : pace < 7.5 ? 65 : pace < 8 ? 60 :
+                   pace < 9 ? 55 : pace < 10 ? 50 : 40;
+        const hs = hr < 100 ? 50 : hr < 120 ? 60 : hr < 140 ? 75 : hr < 160 ? 90 :
+                   hr < 180 ? 85 : hr < 200 ? 70 : 50;
+        const s = Math.round((ps + hs) / 2);
+        scoreEl.textContent = s;
+        scoreEl.className = 'c-score-val cardio-score ' + scoreClass(s);
+    } else {
+        scoreEl.textContent = '--';
+        scoreEl.className = 'c-score-val';
+    }
+}
+
 function openWorkoutModal(readonly) {
     viewOnly = readonly || false;
     const r = currentRecord;
@@ -176,7 +263,57 @@ function openWorkoutModal(readonly) {
     if (!r.exercises || r.exercises.length === 0) {
         container.innerHTML = '<div class="text-muted">暂无动作</div>';
     } else {
-        container.innerHTML = r.exercises.map(e => `
+        container.innerHTML = r.exercises.map(e => {
+            const cardio = isRunning(e.exercise_name);
+            return cardio ? `
+            <div class="card mb-2 cardio-card ${e.completed ? 'border-success' : ''}">
+                <div class="card-body py-3 px-3">
+                    <div class="d-flex align-items-start">
+                        <div class="form-check me-3">
+                            <input class="form-check-input ex-completed" type="checkbox" style="width:1.8rem;height:1.8rem"
+                                ${e.completed ? 'checked' : ''}
+                                data-id="${e.id}"
+                                ${viewOnly ? 'disabled' : ''}>
+                        </div>
+                        <div class="flex-grow-1">
+                            <div class="d-flex align-items-center flex-wrap">
+                                <div class="fw-bold fs-5 me-2">🏃 ${e.exercise_name}</div>
+                            </div>
+                            <div class="row g-2 mt-2" data-re-id="${e.id}">
+                                <div class="col-4">
+                                    <label class="text-muted">距离 (km)</label>
+                                    <input class="form-control c-dist" type="number" step="0.1" min="0"
+                                        value="${e.distance_km ?? ''}" data-id="${e.id}"
+                                        oninput="calcCardioPreview({id:${e.id}})"
+                                        ${viewOnly ? 'disabled' : ''}>
+                                </div>
+                                <div class="col-4">
+                                    <label class="text-muted">时间 (分钟)</label>
+                                    <input class="form-control c-dur" type="number" min="0"
+                                        value="${e.duration_minutes ?? ''}" data-id="${e.id}"
+                                        oninput="calcCardioPreview({id:${e.id}})"
+                                        ${viewOnly ? 'disabled' : ''}>
+                                </div>
+                                <div class="col-4">
+                                    <label class="text-muted">心率 (bpm)</label>
+                                    <input class="form-control c-hr" type="number" min="0"
+                                        value="${e.heart_rate ?? ''}" data-id="${e.id}"
+                                        oninput="calcCardioPreview({id:${e.id}})"
+                                        ${viewOnly ? 'disabled' : ''}>
+                                </div>
+                                <div class="col-6 mt-2">
+                                    <span class="text-muted">配速</span>
+                                    <div class="cardio-stat c-pace-val">${formatPace(e.pace)}</div>
+                                </div>
+                                <div class="col-6 mt-2 text-end">
+                                    <span class="text-muted">评分</span>
+                                    <div class="c-score-val cardio-score ${scoreClass(e.score)}">${e.score ?? '--'}</div>
+                                </div>
+                            </div>
+                        </div>
+                    </div>
+                </div>
+            </div>` : `
             <div class="card mb-2 ${e.completed ? 'border-success' : ''}">
                 <div class="card-body py-3 px-3">
                     <div class="d-flex align-items-start">
@@ -189,9 +326,11 @@ function openWorkoutModal(readonly) {
                         <div class="flex-grow-1">
                             <div class="d-flex align-items-center flex-wrap">
                                 <div class="fw-bold me-2">${e.exercise_name}</div>
-                                <button class="btn btn-sm btn-outline-danger mt-1 mt-sm-0" onclick="searchDouyin('${e.exercise_name.replace(/'/g, "\\'")}')" title="抖音搜索动作要领">
-                                    <i class="bi bi-camera-video me-1"></i>抖音
+                                ${e.gif_url || e.instructions_zh ? `
+                                <button class="btn btn-sm btn-outline-info mt-1 mt-sm-0" onclick='showExerciseDetail(${JSON.stringify(e).replace(/'/g, "&#39;")})' title="查看动作演示">
+                                    <i class="bi bi-play-circle me-1"></i>查看
                                 </button>
+                                ` : ''}
                             </div>
                             <div class="row g-2 mt-2">
                                 <div class="col-4">
@@ -216,8 +355,8 @@ function openWorkoutModal(readonly) {
                         </div>
                     </div>
                 </div>
-            </div>
-        `).join('');
+            </div>`;
+        }).join('');
     }
 
     // Show/hide footer buttons
@@ -241,18 +380,28 @@ async function saveExercises() {
     for (const cb of checkboxes) {
         const id = cb.dataset.id;
         const row = cb.closest('.card-body');
-        const sets = row.querySelector('.ex-sets')?.value || 0;
-        const reps = row.querySelector('.ex-reps')?.value || '';
-        const weight = row.querySelector('.ex-weight')?.value || '';
+        const exName = row.querySelector('.fw-bold')?.textContent.replace(/[🏃\s]/g, '') || '';
+        const isCardio = isRunning(exName);
+        const body = { completed: cb.checked ? 1 : 0 };
+        if (isCardio) {
+            const dist = row.querySelector('.c-dist')?.value;
+            const dur = row.querySelector('.c-dur')?.value;
+            const hr = row.querySelector('.c-hr')?.value;
+            body.distance_km = dist ? parseFloat(dist) : null;
+            body.duration_minutes = dur ? parseInt(dur) : null;
+            body.heart_rate = hr ? parseInt(hr) : null;
+        } else {
+            const sets = row.querySelector('.ex-sets')?.value || 0;
+            const reps = row.querySelector('.ex-reps')?.value || '';
+            const weight = row.querySelector('.ex-weight')?.value || '';
+            body.actual_sets = parseInt(sets) || 0;
+            body.actual_reps = reps;
+            body.actual_weight = weight;
+        }
         const res = await fetch(`/api/records/${currentRecord.id}/exercises/${id}`, {
             method: 'PUT',
             headers: {'Content-Type': 'application/json'},
-            body: JSON.stringify({
-                completed: cb.checked ? 1 : 0,
-                actual_sets: parseInt(sets) || 0,
-                actual_reps: reps,
-                actual_weight: weight
-            })
+            body: JSON.stringify(body)
         });
         results.push(res.ok);
     }
@@ -326,6 +475,36 @@ async function doWeekSwap(date1, date2) {
 
 function searchDouyin(name) {
     window.open('https://www.douyin.com/search/' + encodeURIComponent(name + ' 动作要领'), '_blank');
+}
+
+function showExerciseDetail(exercise) {
+    const name = exercise.exercise_name || exercise.name || '动作详情';
+    document.getElementById('exerciseDetailTitle').textContent = name;
+    const gifImg = document.getElementById('exerciseDetailGif');
+    const instrDiv = document.getElementById('exerciseDetailInstructions');
+    
+    if (exercise.gif_url) {
+        gifImg.src = exercise.gif_url;
+        gifImg.style.display = 'block';
+    } else {
+        gifImg.style.display = 'none';
+    }
+    
+    if (exercise.instructions_zh) {
+        const steps = exercise.instructions_zh.split('\n').filter(s => s.trim());
+        if (steps.length > 0) {
+            instrDiv.innerHTML = '<strong>动作要领：</strong><ol class="mb-0">' + 
+                steps.map(s => '<li>' + s.trim() + '</li>').join('') + '</ol>';
+        } else {
+            instrDiv.innerHTML = '<strong>动作要领：</strong><p class="mb-0">' + exercise.instructions_zh + '</p>';
+        }
+        instrDiv.style.display = 'block';
+    } else {
+        instrDiv.innerHTML = '<p class="text-muted mb-0">暂无动作介绍</p>';
+        instrDiv.style.display = 'block';
+    }
+    
+    exerciseDetailModal.show();
 }
 </script>
 {% endblock %}
